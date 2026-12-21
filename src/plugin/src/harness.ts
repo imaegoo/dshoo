@@ -17,6 +17,7 @@ export interface HarnessContext {
   webServer?: { port?: number };
   logger?: { info?: (message: string) => void; warn?: (message: string) => void; debug?: (message: string) => void };
   get?: (name: string) => unknown;
+  emit?: (subject: unknown, name: string, ...args: unknown[]) => void;
   effect?: (fn: () => unknown, label?: string) => void;
 }
 
@@ -107,10 +108,10 @@ export class LocalHarness {
     if (typeof connection?.authenticatedUrl === "function") {
       loginUrl = connection.authenticatedUrl(`${origin}/`);
     } else {
-      loginUrl = launchUrlFromEnvironment();
+      loginUrl = loginUrlFromEntryUrl(this.ctx, `${origin}/`) ?? launchUrlFromEnvironment();
     }
     if (loginUrl === undefined) {
-      throw new Error("无法取得本机 dsh 的登录凭据（connection 服务不可用）");
+      throw new Error("无法取得本机 dsh 的登录凭据（认证服务不可用）");
     }
     const response = await fetch(loginUrl, {
       redirect: "manual",
@@ -140,6 +141,16 @@ function readSetCookie(headers: Headers): string[] {
 function splitCombinedCookie(value: string): string[] {
   if (value === "") return [];
   return value.split(/,(?=\s*[^;=]+=[^;]+)/u);
+}
+
+// dsh >= 0.3.0 removed connection.authenticatedUrl; the token plugin publishes
+// the signed launch URL only as a webserver/entry-url contribution.
+function loginUrlFromEntryUrl(ctx: HarnessContext, baseUrl: string): string | undefined {
+  const webServer = ctx.get?.("webServer");
+  if (webServer === undefined || typeof ctx.emit !== "function") return undefined;
+  const entries: { url?: string }[] = [];
+  ctx.emit(webServer, "webserver/entry-url", baseUrl, entries);
+  return entries.find((entry) => typeof entry.url === "string" && /[?&]token=/.test(entry.url))?.url;
 }
 
 /** Last-resort launch token discovery for harnesses without the connection API. */
